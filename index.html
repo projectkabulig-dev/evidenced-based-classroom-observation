@@ -110,6 +110,9 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .alert.err{background:#fdecea;color:#a50e0e}
 .alert.ok{background:#e6f4ea;color:#0b6b36}
 .alert.info{background:#e8f0fe;color:#1a3d8f}
+.alert.warn{background:#fff4d6;color:#7a5200;border:1px solid #f5d27a}
+.regen{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:12px 14px;margin:-6px 0 18px;border-radius:12px;background:#f6f8fe;font-size:13.5px;color:var(--muted)}
+.regen .btn{padding:10px 18px;font-size:14px}
 .shake{animation:shake .45s}
 @keyframes shake{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
 .foot{position:absolute;bottom:16px;left:0;right:0;text-align:center;font-size:11px;color:#9aa4bd}
@@ -808,17 +811,37 @@ function showRecord(rec) {
   }
   if (rec.status === 'Failed') {
     $('mBody').innerHTML = '<div class="alert err">&#9888; ' + esc(rec.error || 'Report generation failed.') + '</div>' +
-      '<p style="font-size:13.5px;color:var(--muted)">Your inputs are kept below. Copy them into a new observation to try again.</p>' + inputsHtml(rec);
+      regenBox('Your inputs are kept below. Fix the problem, then generate the report again with the same inputs.') + inputsHtml(rec);
+    $('regenBtn').onclick = function () { regenerate(rec); };
     return;
   }
+  const truncated = /incomplete/i.test(rec.error || '') || !/END OF REPORT/i.test(rec.report || '');
   const html = DOMPurify.sanitize(marked.parse(bannerize(rec.report || ''), { gfm: true, breaks: true }));
-  $('mBody').innerHTML = (rec.error ? '<div class="alert info">' + esc(rec.error) + '</div>' : '') +
+  $('mBody').innerHTML =
+    (truncated ? '<div class="alert warn">&#9888; <span><b>This report is incomplete.</b> The AI stopped before the end of the report (no "END OF REPORT" footer).</span></div>' + regenBox('Generate it again with the same inputs. The new report will be saved as a new record.')
+      : rec.error ? '<div class="alert info">' + esc(rec.error) + '</div>' : '') +
     '<div class="report" id="reportEl">' + html + '</div>' +
     '<details style="margin-top:24px"><summary style="cursor:pointer;color:var(--blue);font-weight:600">Show submitted inputs</summary>' + inputsHtml(rec) + '</details>';
   $('reportEl').querySelectorAll('table').forEach(function (t) { const w = document.createElement('div'); w.className = 'tbl'; t.parentNode.insertBefore(w, t); w.appendChild(t); });
+  if (truncated) $('regenBtn').onclick = function () { regenerate(rec); };
   $('pdfBtn').classList.remove('hidden'); $('printBtn').classList.remove('hidden');
   $('pdfBtn').onclick = function () { downloadPdf(rec); };
   $('printBtn').onclick = function () { printReport(); };
+}
+
+function regenBox(text) {
+  return '<div class="regen"><span>' + esc(text) + '</span><button class="btn btn-gold" id="regenBtn">&#8635; Regenerate</button></div>';
+}
+
+/* Sends the same inputs again as a new record. */
+async function regenerate(rec) {
+  const btn = $('regenBtn'); busy(btn, true, 'Submitting…');
+  const data = { teacher: rec.teacher, observer: rec.observer, subject: rec.subject, schoolYear: rec.schoolYear, term: rec.term, school: rec.school, position: rec.position, careerStage: rec.careerStage, notes: rec.notes };
+  try {
+    const nr = await api('submitObservation', S.token, data);
+    toast('Submitted again. The AI is writing a new report.', 'ok');
+    loadRecords(true); openRecord(nr.id, nr);
+  } catch (err) { if (!handleExpired(err)) { toast(errMsg(err), 'err'); busy(btn, false); } }
 }
 
 /* Turns each ━━━ … ━━━ header/footer block of the report into a styled banner. */
